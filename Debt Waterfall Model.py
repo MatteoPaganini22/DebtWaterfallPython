@@ -3,20 +3,37 @@ Corporate Debt Waterfall Model
 Matteo Paganini
 Just for fun
 
-This model uses only senior debt and does not yet implement any form of accelerated repay. 
+This is my corporate debt waterfall model which is a recreation of a FMWC 2021 Question. I first followed a
+hard case in excel and now am reproducing it in python using the same inputs.  This model uses two debt tranches 
+(senior debt is senior to subordinate debt) and returns if(yes/no) the comapny defaults on its debt. Any missed payment
+in this model causes a default (there are no partial payment terms). The model uses fixed CFADS to 
+pay off both tranches: Senior debt is payed as a spread to LIBOR at +400bps (floating rate debt) and the Subordinate debt has a fixed
+interest rate. Both tranches assume an agreed upon repayment schedule for the principal (no lump sum). The parameters which
+will become variables in the Monte Carlo version (CFADS, LIBOR ) are fixed in this model
+
+What is NOT implemented in this model (which IS implemented in excel):
+1) There is no time component [working on it] 
+2) No CFADS volatility -- this will be implemented in the Monte Carlo version
+3) Subbordinate Debt is a simple fixed rate (the excel has a discount on FY1 interest rates for SUB)
+4) No Revolving Line of Credit
+5) No accelerated repayayment -- only interest repayment is reflected
+6) No Monte Carlo simulator -- this will be done in a seperate file
+
+Next Step: HOW DO I MAKE THIS MODEL SPAN OVER TIME?
 
 """
 
 class DebtTranche:
     """
-    One debt tranche only. This represents the debt instrument used by the company for financing purposes.
+    Represents both tranches of debt. [Return here when Senior tranche is floating]
     """
     
-    def __init__(self, name, initial_balance, int_rate, term_years, seniority):
+    def __init__(self, name, initial_balance, libor, spread, term_years, seniority):
         self.name = name
         self.initial_balance = initial_balance #the opening balance
         self.balance = initial_balance #variable for changing balance after payments
-        self.int_rate = int_rate #NIBOR
+        self.libor = libor #LIBOR
+        self.spread = spread
         self.term_years = term_years #loan term length
         self.seniority = seniority
         self.defaulted = False
@@ -25,21 +42,18 @@ class DebtTranche:
         """
         Interest due for the period.
         """
-        return self.balance * self.int_rate
+        return self.balance * (self.libor + self.spread)
 
     
     def amort_payment(self):
         """
-        Mandatory payment by term (of the senior debt tranche in this case).
-        Fixed amortization payment by year. NO DSCR yet.
+        Mandatory payment by term (of the senior debt tranche in this case). Fixed amortization payment by year. NO DSCR yet.
         """
         return self.initial_balance / self.term_years
     
     def pay(self, cash_available):
         """
-        Applies cash to interest first then amortization payment.
-        Does not model for accelerated repay.
-        Returns remaining cash.
+        Applies cash to interest first then amortization payment. Returns remaining cash.
         """
         
         amort = self.amort_payment()
@@ -67,53 +81,63 @@ class Company:
     "cash" gets reduced as it trickles down the waterfall
     """
     
-    def __init__(self, CFADS, debt):
+    def __init__(self, CFADS, debts, equity_cf):
         self.CFADS = CFADS
-        self.debt = debt #must attribute DebtTranche to this variable when running
-        self.equity_cf = []
+        self.debts = sorted(debts, key=lambda d: d.seniority)
+        self.equity_cf = equity_cf
         self.defaulted = False
         
     def waterfall(self):      
         cash = self.CFADS
-        cash, defaulted = self.debt.pay(cash) #runs defaulted through pay to check
+        for tranche in self.debts:
+            cash, defaulted = tranche.pay(cash)
+            if defaulted:
+                self.defaulted = True
+                print("Company has defaulted on", tranche.name)
+                return 0
 
-        if defaulted:
-            self.defaulted = True
-            print("Company has defaulted:", self.defaulted)
-            return 0
-
-        self.equity_cf.append(cash)
-        return cash
+        #For equity cash flows while the debt balance remains, the model assumes 60% of the remaining balance (after interest and amort
+        #are payed) goes to equity shareholders, and the rest stays in the company
+        to_equity = cash * 0.6
+        self.equity_cf += to_equity
+        print("To equity investors this quarter: ", self.equity_cf, " $k")
+        return cash - to_equity         #which is what remains 
 
 class Revolver:
     pass
 
-class Simulation:
-    pass
-
 def main():
     """
-    Gives parameters for DebtTranche and Company.
-    Assume for any value: x * 10^3
+    Gives parameters for the model
+    Assume for any dollar values are divided by 10^3
     """
     running = True
     
     while running:
         senior_debt = DebtTranche(
-        name="Senior Loan",
-        initial_balance=250.0,
-        int_rate=0.04, #3
+        name="Senior Debt",
+        initial_balance=250000, 
+        libor=0.03, 
+        spread=0.04,
         term_years=15,
         seniority=1)
 
-        company = Company(
-            CFADS=30,
-            debt=senior_debt)
+        sub_debt = DebtTranche(
+        name="Subordinate Debt",
+        initial_balance=70000,
+        libor=0.0,   #because this isn't a floater for sub
+        spread=0.12, #substituting the int rate as spread parameter
+        term_years=15,
+        seniority=2)
 
-        print("Beginning debt balance:", senior_debt.initial_balance)      
+        company = Company(CFADS=45000,debts=[senior_debt, sub_debt], equity_cf=0)
+
+        print("Beginning senior loan balance: ", senior_debt.initial_balance, " $k")
+        print("Beginning subordinate loan balance: ", sub_debt.initial_balance, " $k")     
         remaining_cash = company.waterfall()
-        print("Remaining cash:", remaining_cash)
-        print("Ending debt balance:", senior_debt.balance)
+        print("Remaining cash: ", remaining_cash, " $k")
+        print("Ending senior debt balance: ", senior_debt.balance, " $k")
+        print("Ending subordinate debt balance: ", sub_debt.balance, " $k")
         running = False
         
 if __name__ == "__main__":
