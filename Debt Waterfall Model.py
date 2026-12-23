@@ -9,17 +9,16 @@ hard case in excel and now am reproducing it in python using the same inputs.  T
 in this model causes a default (there are no partial payment terms). The model uses fixed CFADS to 
 pay off both tranches: Senior debt is payed as a spread to LIBOR at +400bps (floating rate debt) and the Subordinate debt has a fixed
 interest rate. Both tranches assume an agreed upon repayment schedule for the principal (no lump sum). The parameters which
-will become variables in the Monte Carlo version (CFADS, LIBOR ) are fixed in this model
+will become variables in the Monte Carlo version (CFADS, LIBOR ) are fixed in this model. Model spans over 15 year period.
 
 What is NOT implemented in this model (which IS implemented in excel):
-1) There is no time component [working on it] 
-2) No CFADS volatility -- this will be implemented in the Monte Carlo version
-3) Subbordinate Debt is a simple fixed rate (the excel has a discount on FY1 interest rates for SUB)
-4) No Revolving Line of Credit
-5) No accelerated repayayment -- only interest repayment is reflected
-6) No Monte Carlo simulator -- this will be done in a seperate file
+1) No CFADS volatility -- this will be implemented in the Monte Carlo version
+2) Subbordinate Debt is a simple fixed rate (the excel has a discount on FY1 interest rates for SUB)
+3) No Revolving Line of Credit
+4) No accelerated repayayment -- only interest repayment is reflected
+5) No Monte Carlo simulator -- this will be done in a seperate file
 
-Next Step: HOW DO I MAKE THIS MODEL SPAN OVER TIME?
+Next Step: How do I make Senior tranche floating?
 
 """
 
@@ -37,6 +36,7 @@ class DebtTranche:
         self.term_years = term_years #loan term length
         self.seniority = seniority
         self.defaulted = False
+        self.defaulted_on = None
         
     def accrue_interest(self):
         """
@@ -49,7 +49,7 @@ class DebtTranche:
         """
         Mandatory payment by term (of the senior debt tranche in this case). Fixed amortization payment by year. NO DSCR yet.
         """
-        return self.initial_balance / self.term_years
+        return min(self.initial_balance / self.term_years, self.balance)
     
     def pay(self, cash_available):
         """
@@ -81,10 +81,11 @@ class Company:
     "cash" gets reduced as it trickles down the waterfall
     """
     
-    def __init__(self, CFADS, debts, equity_cf):
+    def __init__(self, CFADS, debts):
         self.CFADS = CFADS
         self.debts = sorted(debts, key=lambda d: d.seniority)
-        self.equity_cf = equity_cf
+        self.equity_cf = 0
+        self.cash_balance = 0
         self.defaulted = False
         
     def waterfall(self):      
@@ -93,23 +94,36 @@ class Company:
             cash, defaulted = tranche.pay(cash)
             if defaulted:
                 self.defaulted = True
+                self.defaulted_on = tranche.name
                 print("Company has defaulted on", tranche.name)
-                return 0
+                return 0, 0
 
         #For equity cash flows while the debt balance remains, the model assumes 60% of the remaining balance (after interest and amort
         #are payed) goes to equity shareholders, and the rest stays in the company
         to_equity = cash * 0.6
+        retained = cash - to_equity
         self.equity_cf += to_equity
-        print("To equity investors this quarter: ", self.equity_cf, " $k")
-        return cash - to_equity         #which is what remains 
+        self.cash_balance += retained
+        print("To equity investors this year: ", self.equity_cf, " $k")
+        return to_equity, retained
 
-class Revolver:
-    pass
+    def run(self, years):
+        for year in range(1, years+1):
+            to_equity, retained = self.waterfall()
+            if self.defaulted:
+                print("Year " + str(year) + ": DEFAULT on " + self.defaulted_on)
+                return year
+        print("Year " + str(year) + ": equity " + format(to_equity, ",.0f")
+              + " | retained " + format(retained, ",.0f")
+              + " | senior bal " + format(self.debts[0].balance, ",.0f")
+              + " | sub bal " + format(self.debts[1].balance, ",.0f")
+              + " | cash bal " + format(self.cash_balance, ",.0f"))
+        print("No default over " + str(years) + " years")
+        return None
 
 def main():
     """
-    Gives parameters for the model
-    Assume for any dollar values are divided by 10^3
+    Gives parameters for the model. Dollar values are represented in $k.
     """
     running = True
     
@@ -117,7 +131,7 @@ def main():
         senior_debt = DebtTranche(
         name="Senior Debt",
         initial_balance=250000, 
-        libor=0.03, 
+        libor=0.035, 
         spread=0.04,
         term_years=15,
         seniority=1)
@@ -125,19 +139,18 @@ def main():
         sub_debt = DebtTranche(
         name="Subordinate Debt",
         initial_balance=70000,
-        libor=0.0,   #because this isn't a floater for sub
+        libor=0.0,   #because sub isn't a floater
         spread=0.12, #substituting the int rate as spread parameter
         term_years=15,
         seniority=2)
 
-        company = Company(CFADS=45000,debts=[senior_debt, sub_debt], equity_cf=0)
+        company = Company(CFADS=49000,debts=[senior_debt, sub_debt])
 
         print("Beginning senior loan balance: ", senior_debt.initial_balance, " $k")
-        print("Beginning subordinate loan balance: ", sub_debt.initial_balance, " $k")     
-        remaining_cash = company.waterfall()
-        print("Remaining cash: ", remaining_cash, " $k")
+        print("Beginning subordinate loan balance: ", sub_debt.initial_balance, " $k")
         print("Ending senior debt balance: ", senior_debt.balance, " $k")
         print("Ending subordinate debt balance: ", sub_debt.balance, " $k")
+        company.run(15)
         running = False
         
 if __name__ == "__main__":
