@@ -13,10 +13,11 @@ will become variables in the Monte Carlo version (CFADS, LIBOR ) are fixed in th
 
 What is NOT implemented in this model (which IS implemented in excel):
 1) No CFADS volatility -- this will be implemented in the Monte Carlo version
-2) Subbordinate Debt is a simple fixed rate (the excel has a discount on FY1 interest rates for SUB)
-3) No Revolving Line of Credit
-4) No accelerated repayayment -- only interest repayment is reflected
-5) No Monte Carlo simulator -- this will be done in a seperate file
+2) Senior Debt is floating, but its unchanging - this will become a variable in the Monte Carlo
+3) Subbordinate Debt is a simple fixed rate (the excel has a discount on FY1 interest rates for SUB)
+4) No Revolving Line of Credit
+5) No accelerated repayayment -- only interest and amort repay are reflected
+6) Monte Carlo simulator will be completed in a seperate file
 
 Next Step: How do I make Senior tranche floating?
 
@@ -104,7 +105,10 @@ class Company:
         retained = cash - to_equity
         self.equity_cf += to_equity
         self.cash_balance += retained
-        print("To equity investors this year: ", self.equity_cf, " $k")
+        print("To equity investors this year: ", to_equity, " $k")
+        print("Retained earnings: ", retained)
+        print("Remaining on Senior Debt:", self.debts[0].balance)
+        print("Remaining on Subordinate Debt: ", self.debts[1].balance)
         return to_equity, retained
 
     def run(self, years):
@@ -144,12 +148,10 @@ def main():
         term_years=15,
         seniority=2)
 
-        company = Company(CFADS=49000,debts=[senior_debt, sub_debt])
+        company = Company(CFADS=50000,debts=[senior_debt, sub_debt])
 
         print("Beginning senior loan balance: ", senior_debt.initial_balance, " $k")
         print("Beginning subordinate loan balance: ", sub_debt.initial_balance, " $k")
-        print("Ending senior debt balance: ", senior_debt.balance, " $k")
-        print("Ending subordinate debt balance: ", sub_debt.balance, " $k")
         company.run(15)
         running = False
         
